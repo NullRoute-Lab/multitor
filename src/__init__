@@ -12,7 +12,9 @@ function __main__() {
   local _STATE="0"
 
   # Stores the current date.
-  readonly _cdate=$(date +%Y%m%d)
+  local _cdate
+  _cdate=$(date +%Y%m%d)
+  readonly _cdate
 
   # Variables related to the log file. Divided into three parts due
   # to the better possibility of manipulation for the user.
@@ -75,13 +77,6 @@ function __main__() {
 
   # Include import file.
   _load "null" "$_import_path"
-
-  # Source our custom library files
-  # Note: CheckConn (for local port checking) is sourced via _load from src/import
-  # shellcheck disable=SC1090,SC1091
-  # source "${_lib}/CheckTorHealth"     # For the new internet connectivity health check
-  # shellcheck disable=SC1090,SC1091
-  # source "${_lib}/RestartTorInstance" # For restarting Tor instances
 
 
   # Specifies the call parameters of the script, the exact description
@@ -247,7 +242,7 @@ function __main__() {
     if [[ "$proxy_type" == "privoxy" ]] ; then
       commands_to_check+=("privoxy")
     fi
-    # "custom_lb" does not add new binary dependencies to check here beyond python3 (handled by script execution) and tor.
+    if [[ "$proxy_type" == custom_lb ]]; then commands_to_check+=(python3 curl); fi
   elif [[ -z "$proxy_state" || "$proxy_state" -eq 0 ]] ; then
     # No proxy, or proxy not haproxy/privoxy. Check for haproxy and privoxy anyway,
     # as the original script did, unless we want to be very minimal.
@@ -311,28 +306,26 @@ function _run_actions() {
   # which is supported above.
   _opt_values=()
 
-  local _tproc=""
   local _tor_processes_done=0
   local _tor_processes_fail=0
-  local _tor_processes=0
 
-  local _pass_gen
   local _pass_gen_ha
-  local _pass_hash
-
-  # Array to store configurations of running Tor instances for health monitoring
-  declare -a _running_tor_configs=()
 
   local _num='^[0-9]+$'
 
   local _proxy_list=("polipo" "privoxy" "hpts" "node")
 
-  # Checking whether the variable value is a numeric value.
-  if [[ "$init_number" =~ $_num ]] || \
-     [[ "$socks_port_number" =~ $_num ]] || \
-     [[ "$socks_port_number" == "all" ]] || \
-     [[ "$control_port_number" =~ $_num ]] || \
-     [[ "$control_port_number" == "all" ]] ; then
+  if [[ "$init_state" -eq 1 ]]; then
+    [[ "$init_number" =~ ^[1-9][0-9]{0,4}$ &&
+       "$socks_port_number" =~ ^[1-9][0-9]{3,4}$ &&
+       "$control_port_number" =~ ^[1-9][0-9]{3,4}$ ]] || _logger stop "Invalid instance count or port"
+    if (( socks_port_number < control_port_number + init_number &&
+          control_port_number < socks_port_number + init_number )); then
+      _logger stop "Overlapping SOCKS and control port ranges"
+    fi
+  fi
+  if [[ "$init_state" -eq 1 || "$socks_port_number" =~ $_num ||
+        "$socks_port_number" == all ]]; then
 
     # shellcheck disable=SC2034
     _ports_limit=$((65536 - init_number))
@@ -346,8 +339,7 @@ function _run_actions() {
         "${_FUNCTION_ID}()" \
         "init_number is less then or equal 0"
 
-    elif [[ "$socks_port_number" -ne "all" ]] || \
-         [[ "$control_port_number" -ne "all" ]] ; then
+    elif [[ "$socks_port_number" != "all" ]] ; then
 
       if [[ "$socks_port_state" -eq 1 && "$socks_port_number" -le 1023 ]] ; then
 
@@ -441,7 +433,7 @@ function _run_actions() {
     # Add "custom_lb" to the list of allowed proxy types
     if [[ "$proxy_type" == "socks" ]] || \
        [[ "$proxy_type" == "custom_lb" ]] || \
-       [[ " ${_proxy_list[*]} " =~ $proxy_type ]] ; then
+       [[ " ${_proxy_list[*]} " == *" $proxy_type "* ]] ; then
 
       _logger "info" \
         "${_FUNCTION_ID}()" \
@@ -507,7 +499,7 @@ function _run_actions() {
 
     for i in "${_opt_values[@]}" ; do
 
-      _i="" ; eval _i='$'"$i"
+      _i="${!i}"
 
       _logger "info" \
         "${_FUNCTION_ID}()" \
@@ -529,19 +521,16 @@ function _run_actions() {
 
   if [[ "$init_state" -eq 1 ]] ; then
 
+    # Control access uses one private cookie per data directory.
+    local offset="${TOR_TEMPLATE_OFFSET:-0}"
+    [[ "$offset" =~ ^[0-9]{1,9}$ ]] || _logger stop "Invalid TOR_TEMPLATE_OFFSET"
+    if [[ "$proxy_type" == custom_lb && "$control_port_number" -ne $((socks_port_number + 900)) ]]; then
+      _logger stop "custom_lb requires control port = SOCKS port + 900"
+    fi
+
     StopManagedProcesses
-
-    # Removed all multitor process data directory.
-    find "${_multitor_directory}"/* -delete >>"$_log_stdout" 2>&1
-
-    # Generate random password.
-    # Does storing the password in this form is security issue?
-    # shellcheck disable=SC2034
-    _pass_gen=$(< /dev/urandom tr -dc 'a-zA-Z0-9' | fold -w 18 | head -n 1)
-    # shellcheck disable=SC2034
-    _pass_hash=$(sudo -u "$user_name" tor --hash-password "$_pass_gen" 2>&1 | grep "^16:")
-
-    if [[ "$proxy_state" -eq 1 ]] ; then
+    _proxy_ports=()
+    if [[ "$proxy_state" -eq 1 && "$proxy_type" != custom_lb ]] ; then
 
       # shellcheck disable=SC2034,SC2154
       local _tml_ha0="${_tml}/haproxy-template.cfg"
@@ -576,37 +565,20 @@ function _run_actions() {
 
       unset _pass_gen_ha
 
-      _proxy_ports=()
-
-    else
-
-      # Flush etc/ directory.
-      rm -fr "${_etc:?}"/*
-
     fi
 
-    # Start the API server in the background
-    python3 "${_lib}/api_server.py" & sleep 30s
-    
     for i in $(seq 0 $((init_number - 1))) ; do
 
       _logger "info" \
         "${_FUNCTION_ID}()" \
         "socks_port_number: '$socks_port_number', control_port_number: '$control_port_number'"
 
+      if (( i )); then sleep 0.2; fi
       CreateTorProcess "${user_name}" "${socks_port_number}" "${control_port_number}" "${i}"
       local _create_status=$?
 
-      if [[ $_create_status -eq 0 ]]; then
-        # Store the configuration for health monitoring if Tor process started successfully
-        _running_tor_configs+=("${user_name} ${socks_port_number} ${control_port_number}")
-        _logger "info" \
-          "${_FUNCTION_ID}()" \
-          "Stored config for SOCKS ${socks_port_number} for health monitoring."
-      else
-        _logger "warn" \
-          "${_FUNCTION_ID}()" \
-          "Tor process for SOCKS ${socks_port_number} failed to start. Not adding to health monitoring."
+      if [[ $_create_status -ne 0 ]]; then
+        _logger warn "Failed to launch Tor SOCKS port $socks_port_number."
       fi
 
       # A failed launch has no SOCKS or control endpoint to monitor.
@@ -614,43 +586,8 @@ function _run_actions() {
         _proxy_ports+=("$socks_port_number")
       fi
 
-      # In this case, we can search for a specific identifier (${socks_port_number}).
-      # shellcheck disable=SC2009
-      _tproc=$(ps -ax | grep "multitor" | grep ".pid" | grep -v "grep" | grep "$socks_port_number")
-
-      # We get process information and display it on the screen.
-      GetTorProcess
-
-      # shellcheck disable=SC2154
-      if [[ "$socks_port_number" == "all" ]] ; then
-
-        _tor_pid_status="true"
-
-        if [[ "$verbose_mode" == "true" ]] ; then
-
-          echo
-          OutputGen
-
-        fi
-
-      elif [[ "$socks_port_number" -eq "$_tor_proc_socks" ]] ; then
-
-        _tor_pid_status="true"
-
-        if [[ "$verbose_mode" == "true" ]] ; then
-
-          echo
-          OutputGen
-
-        fi
-
-      else
-
-        _tor_pid_status="false"
-
-        printf "    \\e[1;30msocks_port\\e[m: \\e[1;39m%s\\e[m\\n" "$_tor_proc_socks"
-        printf "        \\e[1;30mstatus\\e[m: \\e[1;31m%s\\e[m\\n" "$_tor_pid_status"
-
+      if [[ "$verbose_mode" == true ]]; then
+        printf "Tor SOCKS port %s launch status %s\n" "$socks_port_number" "$_create_status"
       fi
 
       socks_port_number=$((socks_port_number + 1))
@@ -681,16 +618,12 @@ function _run_actions() {
       if [[ "$proxy_type" == "custom_lb" ]] ; then
         # Source and call CreateCustomLbProcess
         # shellcheck disable=SC1090,SC1091
+        # shellcheck disable=SC2154
         source "${_lib}/CreateCustomLbProcess"
-        CreateCustomLbProcess
-        if [[ $? -eq 0 ]]; then
+        if CreateCustomLbProcess; then
           _custom_lb_active=true
-          # CreateCustomLbProcess logs success/failure and PID.
-          # For _proxy_processes_list, if custom_lb.py PID needs to be there for other functions,
-          # CreateCustomLbProcess should add it or return it.
-          # For now, _custom_lb_active flag is enough for status message.
         else
-          _custom_lb_active=false
+          _logger stop "Could not start custom_lb."
         fi
       else
         # Original HAProxy/Polipo/Privoxy logic
@@ -707,7 +640,6 @@ function _run_actions() {
     printf "\\n     Set processes: \\e[0;39m%d\\e[m\\n" "$init_number"
     printf "           Created: \\e[0;32m%d\\e[m\\n" "$_tor_processes_done"
     printf "       Not created: \\e[0;31m%s\\e[m\\n" "$_tor_processes_fail"
-    printf "  Control password: \\e[2;38m%s\\e[m\\n\\n" "$_pass_gen"
 
     # shellcheck disable=SC2154
     # Update status message
@@ -733,15 +665,10 @@ function _run_actions() {
       printf "       Proxy state: \\e[2;31m%s\\e[m (only tor)\\n\\n" "disable"
     fi
 
-    # Unset password variables.
-    unset _pass_gen ; unset _pass_hash
 
   elif [[ "$kill_state" -eq 1 ]] ; then
 
     StopManagedProcesses
-
-    # Removed all multitor process data directory.
-    find "${_multitor_directory}"/* -delete >>"$_log_stdout" 2>&1
 
     # shellcheck disable=SC2034,SC2154
     local _tml_ha0="${_tml}/haproxy-template.cfg"
@@ -766,8 +693,7 @@ function _run_actions() {
 
     done
 
-    # Flush etc/ directory.
-    rm -fr "${_etc:?}"/*
+
 
     # shellcheck disable=SC2034
     # Manages proxy processes stack.
@@ -792,324 +718,23 @@ function _run_actions() {
 
     fi
 
-  elif [[ "$show_id_state" -eq 1 ]] ; then
-
-    IFS=" " read -r -a _tor_processes <<< "$(pidof "tor")"
-
-    if [[ ${#_tor_processes[@]} -ne 0 ]] ; then
-
-      if [[ "$socks_port_number" == "all" ]] ; then
-
-        for _tpr in "${_tor_processes[@]}" ; do
-
-          # In this case, we can search for a specific identifier (${_tpr}).
-          # shellcheck disable=SC2009
-          _tproc=$(ps -ax | grep "multitor" | grep ".pid" | grep -v "grep" | grep "$_tpr")
-
-          IFS=" " read -r -a _proc_socks_num_tmp <<< "$(echo "$_tproc" | awk '{print $13}')"
-
-          _proc_socks_num+=("${_proc_socks_num_tmp[@]}")
-
-        done
-
-        # IFS=$'\n' read -r -a _proc_socks_num_sorted <<< "$(sort <<<"${_proc_socks_num[*]}")"
-        # shellcheck disable=SC2207
-        _proc_socks_num_sorted=( $( printf "%s\\n" "${_proc_socks_num[@]}" | sort -n ) )
-
-        unset IFS
-
-        for _tpr in "${_proc_socks_num_sorted[@]}" ; do
-
-          # In this case, we can search for a specific identifier (${_tpr}).
-          # shellcheck disable=SC2009
-          _tproc=$(ps -ax | grep "multitor" | grep ".pid" | grep -v "grep" | grep "$_tpr")
-
-          echo
-
-          # We get process information and display it on the screen.
-          GetTorProcess
-
-          if [[ "$socks_port_number" == "all" ]] ; then
-
-            _tor_pid_status="true"
-
-            OutputGen
-
-          elif [[ "$socks_port_number" -eq "$_tor_proc_socks" ]] ; then
-
-            _tor_pid_status="true"
-
-            OutputGen
-
-          else
-
-            _tor_pid_status="false"
-
-            printf "    \\e[1;30msocks_port\\e[m: \\e[1;39m%s\\e[m\\n" "$_tor_proc_socks"
-            printf "        \\e[1;30mstatus\\e[m: \\e[1;31m%s\\e[m\\n" "$_tor_pid_status"
-
-          fi
-
-        done
-
-      else
-
-        # In this case, we can search for a specific identifier (${socks_port_number}).
-        # shellcheck disable=SC2009
-        _tproc=$(ps -ax | grep "multitor" | grep ".pid" | grep -v "grep" | grep "$socks_port_number")
-
-        if [[ -z "$_tproc" ]] ; then
-
-          _sprintf "stop" "not found tor process"
-
-          _logger "stop" \
-            "${_FUNCTION_ID}()" \
-            "not found tor process"
-
-        else
-
-          echo
-
-          # We get process information and display it on the screen.
-          GetTorProcess
-
-          if [[ "$socks_port_number" == "all" ]] ; then
-
-            _tor_pid_status="true"
-
-            OutputGen
-
-          elif [[ "$socks_port_number" -eq "$_tor_proc_socks" ]] ; then
-
-            _tor_pid_status="true"
-
-            OutputGen
-
-          else
-
-            _tor_pid_status="false"
-
-            _sprintf "stop" "not found tor process"
-
-            _logger "stop" \
-              "${_FUNCTION_ID}()" \
-              "not found tor process"
-
-          fi
-
-        fi
-
-      fi
-
-    else
-
-      _sprintf "stop" "not found tor process"
-
-      _logger "stop" \
-        "${_FUNCTION_ID}()" \
-        "not found tor process"
-
-    fi
-
-    echo
-
-  elif [[ "$new_id_state" -eq 1 ]] ; then
-
-    _output_tparams=()
-
-    if [[ "$socks_port_number" == "all" ]] ; then
-
-      IFS=" " read -r -a _tor_processes <<< "$(pidof "tor")"
-
-    else
-
-      _tor_processes=("$socks_port_number")
-
-    fi
-
-    # Password required at this stage.
-    read -rsp "Enter password: " _pass_in
-
-    echo
-
-    if [[ ${#_tor_processes[@]} -ne 0 ]] ; then
-
-      for _tpr in "${_tor_processes[@]}" ; do
-
-        # In this case, we can search for a specific identifier (${_tpr}).
-        # shellcheck disable=SC2009
-        _tproc=$(ps -ax | grep "multitor" | grep ".pid" | grep -v "grep" | grep "$_tpr")
-
-        if [[ -z "$_tproc" ]] ; then
-
-          _logger "warn" \
-            "${_FUNCTION_ID}()" \
-            "not found or unknown tor process"
-
-        else
-
-          # We get process information.
-          GetTorProcess
-
-          if [[ "$socks_port_number" == "all" ]] ; then
-
-            _tor_pid_status="true"
-
-          elif [[ "$socks_port_number" -eq "$_tor_proc_socks" ]] ; then
-
-            _tor_pid_status="true"
-
-          else
-
-            _tor_pid_status="false"
-
-          fi
-
-          # shellcheck disable=SC2154
-          _newnym=$(printf "AUTHENTICATE \"%s\"\\r\\nSIGNAL NEWNYM\\nQUIT\\n" "${_pass_in}" \
-          | nc 127.0.0.1 "$_tor_proc_control")
-
-          if echo "$_newnym" | grep -qi "250 closing connection" ; then
-
-            _identity_state="true"
-
-          elif echo "$_newnym" | grep -q "Authentication failed" ; then
-
-            _identity_state="false"
-
-          else
-
-            _identity_state="false"
-
-          fi
-
-          _output_tparams+=("$_tor_proc_id":"$_tor_proc_socks":"$_tor_proc_control":"$_identity_state")
-
-        fi
-
-      done
-
-    else
-
-      _sprintf "stop" "not found tor process"
-
-      _logger "stop" \
-        "${_FUNCTION_ID}()" \
-        "not found tor process"
-
-    fi
-
-    unset _pass_in
-
-    for i in "${_output_tparams[@]}" ; do
-
-      # shellcheck disable=SC2034
-      _key_id=$(echo "$i" | awk -v FS="(:|:)" '{print $1}')
-      # shellcheck disable=SC2034
-      _key_socks=$(echo "$i" | awk -v FS="(:|:)" '{print $2}')
-      # shellcheck disable=SC2034
-      _key_control=$(echo "$i" | awk -v FS="(:|:)" '{print $3}')
-      # shellcheck disable=SC2034
-      _key_state=$(echo "$i" | awk -v FS="(:|:)" '{print $4}')
-
-      if [[ "$_key_state" == "true" ]] ; then
-
-        printf "New identity for \\e[1;39m%d\\e[m: \\e[0;32m%s\\e[m\\n" "$_key_id" "regenerated"
-
-      else
-
-        if [[ "$_tor_pid_status" == "false" ]] ; then
-
-          _logger "warn" \
-            "${_FUNCTION_ID}()" \
-            "not found or unknown tor process"
-
-          printf "New identity for \\e[1;39m%d\\e[m: \\e[0;31m%s\\e[m\\n" "$_key_id" "unknown"
-
-        else
-
-          printf "New identity for \\e[1;39m%d\\e[m: \\e[0;31m%s\\e[m\\n" "$_key_id" "failed"
-
-        fi
-
-      fi
-
+  elif [[ "$show_id_state" -eq 1 || "$new_id_state" -eq 1 ]]; then
+    local pidfile port pid action=show count=0
+    if [[ "$new_id_state" -eq 1 ]]; then action=new; fi
+    for pidfile in "$_multitor_directory"/*/*.pid; do
+      [[ -f "$pidfile" && ! -L "$pidfile" ]] || continue
+      port="${pidfile##*/}"
+      port="${port%.pid}"
+      [[ "$port" =~ ^[0-9]+$ && "$pidfile" == "$_multitor_directory/$port/$port.pid" ]] || continue
+      [[ "$socks_port_number" == all || "$socks_port_number" == "$port" ]] || continue
+      IFS= read -r pid < "$pidfile" || continue
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+      _is_managed_process "/proc/$pid" || continue
+      python3 "${_lib}/identity.py" "$port" "$pid" "$action" || _logger stop "Tor control request failed."
+      ((count+=1))
     done
-
+    (( count )) || _logger stop "No matching managed process."
   fi
-
-  # ````````````````````````````````````````````````````````````````````````````
-
-  # Health monitoring loop
-  # Only run if instances were initialized in this script execution
-  # if [[ "$init_state" -eq 1 ]] && [[ "${#_running_tor_configs[@]}" -gt 0 ]]; then
-  #   _logger "info" \
-  #     "${_FUNCTION_ID}()" \
-  #     "Starting Tor instance health monitoring loop."
-
-  #   while true; do
-  #     _logger "info" \
-  #       "${_FUNCTION_ID}()" \
-  #       "Performing health check for ${#_running_tor_configs[@]} Tor instances."
-
-  #     local _current_instance_index=0 # Keep track of instance index if needed, though not strictly used in current loop logic
-  #     for config_str in "${_running_tor_configs[@]}"; do
-  #       # Read the config string into an array
-  #       local config_array
-  #       IFS=' ' read -r -a config_array <<< "$config_str"
-
-  #       local _cfg_uname="${config_array[0]}"
-  #       local _cfg_socks_port="${config_array[1]}"
-  #       local _cfg_control_port="${config_array[2]}"
-
-  #       _logger "info" \
-  #         "${_FUNCTION_ID}()" \
-  #         "Checking health of Tor instance: User=${_cfg_uname}, SOCKS Port=${_cfg_socks_port}, Control Port=${_cfg_control_port}"
-
-  #       # check_tor_instance_health returns 0 for healthy, 1 for unhealthy
-  #       if ! check_tor_instance_health "${_cfg_socks_port}"; then
-  #         _logger "warn" \
-  #           "${_FUNCTION_ID}()" \
-  #           "Tor instance on SOCKS port ${_cfg_socks_port} is unhealthy. Attempting restart."
-
-  #         # Before restarting, we need to ensure _pass_hash is available if CreateTorProcess needs it.
-  #         # _pass_hash is set globally if init_state is 1.
-  #         # If it's not set, CreateTorProcess might fail. This implies the monitoring loop
-  #         # should only realistically run if the main script initialized the Tor instances.
-  #         # The restart_tor_instance function calls CreateTorProcess which uses the global _pass_hash
-
-  #         restart_tor_instance "${_cfg_uname}" "${_cfg_socks_port}" "${_cfg_control_port}"
-  #         local _restart_status=$?
-
-  #         if [[ $_restart_status -eq 0 ]]; then
-  #           _logger "info" \
-  #             "${_FUNCTION_ID}()" \
-  #             "Successfully submitted restart for Tor instance on SOCKS port ${_cfg_socks_port}."
-  #           # Note: restart_tor_instance itself calls CreateTorProcess, which might have its own logging.
-  #           # The _running_tor_configs array remains valid as the restarted instance uses the same config.
-  #         else
-  #           _logger "error" \
-  #             "${_FUNCTION_ID}()" \
-  #             "Failed to restart Tor instance on SOCKS port ${_cfg_socks_port}."
-  #         fi
-  #       else
-  #         _logger "info" \
-  #           "${_FUNCTION_ID}()" \
-  #           "Tor instance on SOCKS port ${_cfg_socks_port} is healthy."
-  #       fi
-  #       _current_instance_index=$((_current_instance_index + 1))
-  #     done
-
-  #     _logger "info" \
-  #       "${_FUNCTION_ID}()" \
-  #       "Health check cycle complete. Waiting for 300 seconds."
-  #     sleep 300
-  #   done
-  # elif [[ "$init_state" -eq 1 ]] && [[ "${#_running_tor_configs[@]}" -eq 0 ]]; then
-  #   _logger "warn" \
-  #     "${_FUNCTION_ID}()" \
-  #     "Instances were meant to be initialized, but no successful Tor configurations were stored. Monitoring loop will not start."
-  # fi
 
   if [[ "$time_tracking" == "true" ]] ; then
 

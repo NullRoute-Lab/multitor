@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-readonly _dir="$(dirname "$(readlink -f "$0")")"
+_dir="$(dirname "$(readlink -f "$0")")"
+readonly _dir
 
 # shellcheck disable=SC2034
 _arg="$1"
@@ -33,30 +34,9 @@ if [[ "$1" == "install" ]] ; then
 
   fi
 
-  # Install Python dependencies for custom_lb
-  printf "\\n%s\\n" "Checking and installing Python dependencies (requests, pysocks)..."
-  if command -v apt-get &> /dev/null; then
-    if dpkg -s python3-requests &> /dev/null && dpkg -s python3-pysocks &> /dev/null && dpkg -s tor &> /dev/null; then
-      printf "%s\\n" "Python and Tor dependencies already satisfied."
-    else
-      printf "%s\\n" "Attempting to install tor, python3-requests, and python3-pysocks..."
-      # Run update once
-      apt-get update -qq
-      if apt-get install -y tor python3-requests python3-pysocks; then
-        printf "%s\\n" "Successfully installed tor, python3-requests, and python3-pysocks."
-      elif apt-get install -y tor python3-requests python3-socks; then
-        printf "%s\\n" "Successfully installed tor, python3-requests, and python3-socks (used python3-socks as fallback for python3-pysocks)."
-      else
-        printf "%s\\n" "WARNING: Failed to install some dependencies (tor, python3-requests, python3-pysocks/python3-socks). Required features may not work."
-        printf "%s\\n" "Please try installing them manually (e.g., sudo apt-get install tor python3-requests python3-pysocks or python3-socks)."
-      fi
-    fi
-  else
-    printf "%s\\n" "WARNING: 'apt-get' not found. Cannot automatically install Python dependencies."
-    printf "%s\\n" "Please ensure 'python3-requests' and 'python3-pysocks' (or 'python3-socks') are installed for custom_lb functionality."
+  if ! command -v curl >/dev/null || ! python3 -c 'import stem' 2>/dev/null; then
+    printf '%s\n' "Install curl and Python 3 with Stem for custom_lb and identity management."
   fi
-  printf "%s\\n" "--------------------------------------------------------------------"
-
 
 elif [[ "$1" == "uninstall" ]] ; then
 

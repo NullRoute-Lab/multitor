@@ -1,33 +1,42 @@
-# Git specific files
-.git/
-.gitignore
-.gitattributes
-
-# GitHub specific files
-.github/
-
-# Docker specific files (do not ignore Dockerfile itself if it's in the context root)
-# docker-compose.yml # Usually not ignored as it might be used in CI/CD or by users
-# .dockerignore # This file itself
-
-# Documentation files (unless specifically needed in the image)
-README.md
-LICENSE.md
-*.md
-
-# Local development files
-.idea/
-*.swp
-*.swo
-*~
-
-# Custom templates directory - this should be mounted as a volume, not copied
-custom_templates/
-
-# Logs and temporary files (if any are generated locally)
-log/
-tmp/
-
-# OS-specific files
-.DS_Store
-Thumbs.db
+# Explicit source allowlist. Runtime data and local overrides stay outside.
+**
+!bin/
+!bin/multitor
+!src/
+!src/__init__
+!src/helpers
+!src/import
+!src/settings
+!lib/
+!lib/CheckConn
+!lib/CheckProxyProcess
+!lib/CheckTorHealth
+!lib/CreateCustomLbProcess
+!lib/CreateProxyProcess
+!lib/CreateTorDirectory
+!lib/CreateTorProcess
+!lib/CreateWebProxyProcess
+!lib/DestroyProcess
+!lib/GetTorProcess
+!lib/OutputGen
+!lib/RestartTorInstance
+!lib/custom_lb.py
+!lib/custom_lb_inefficient.py
+!lib/custom_lb_queue.py
+!lib/identity.py
+!lib/probes.py
+!lib/reload_idle.py
+!templates/
+!templates/*-template.cfg
+!static/
+!static/man8/
+!static/man8/multitor.8
+!setup.sh
+!startup.sh
+!etc/
+!etc/.gitkeep
+!LICENSE.md
+**/__pycache__/
+**/*.pyc
+**/*.log
+**/.env*

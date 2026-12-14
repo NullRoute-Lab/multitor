@@ -17,30 +17,13 @@
 
 function DestroyProcess() {
 
-  local _FUNCTION_ID="DestroyProcess"
-  local _STATE=0
-
-  local _arg_tproc="$1"
-
-  # shellcheck disable=SC2154
-  kill -9 "$_arg_tproc" >>"$_log_stdout" 2>&1 ; _kstate="$?"
-
-  if [[ $_kstate -eq 0 ]] ; then
-
-    _logger "info" \
-      "${_FUNCTION_ID}()" \
-      "killed tor process: '${_arg_tproc}'"
-
+  local pid="$1"
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  if _is_managed_process "/proc/$pid" || _is_managed_proxy "/proc/$pid"; then
+    kill -TERM "$pid"
   else
-
-    _logger "warn" \
-      "${_FUNCTION_ID}()" \
-      "not killed tor process (maybe not found?)"
-
+    return 1
   fi
-
-  return $_STATE
-
 }
 
 # Current Tor invocations use "tor -f /var/lib/multitor/PORT/PORT.torrc".
@@ -66,7 +49,7 @@ function _is_managed_process() {
        "${argv[2]}" == "${_multitor_directory}/${port}/${port}.torrc" ]] || return 1
   else
     [[ "${argv[1]}" == /* &&
-       ( "${argv[1]}" -ef "${_lib}/custom_lb.py" || "${argv[1]}" -ef "${_lib}/api_server.py" ) ]] || return 1
+       "${argv[1]}" -ef "${_lib}/custom_lb.py" ]] || return 1
   fi
 
   # Whole paths are meaningful only in our mount and PID namespaces.

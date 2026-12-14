@@ -28,7 +28,7 @@ check yes tor tor -f "$cfg" --RunAsDaemon 1
 check no tor tor -f /etc/tor/torrc
 check no tor tor -f "${_multitor_directory}/9000/9001.torrc"
 check yes python3 python3 "${_lib}/custom_lb.py" --listen-port 16378
-check yes python3 python3 "${_lib}/api_server.py"
+check no python3 python3 "${_lib}/api_server.py"
 check no python3 python3 /elsewhere/api_server.py "${_lib}/api_server.py"
 check no bash bash -c "python3 ${_lib}/custom_lb.py"
 check no tor tor

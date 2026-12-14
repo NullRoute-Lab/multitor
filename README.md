@@ -69,7 +69,7 @@ It's simple:
 
 ```bash
 # Clone this repository
-git clone https://github.com/trimstray/multitor
+git clone https://github.com/NullRoute-Lab/multitor
 
 # Go into the repository
 cd multitor
@@ -108,7 +108,7 @@ Provides the following options:
     -u, --user <string>               set the user (only with -i|--init)
         --socks-port <port_num|all>   set socks port number
         --control-port <port_num>     set control port number
-        --proxy <proxy_type>          set socks or http (polipo, privoxy, hpts) proxy server
+        --proxy <proxy_type>          set custom_lb, socks or http (polipo, privoxy, hpts)
         --haproxy                     set HAProxy as a frontend for http proxies (only with --proxy)
 ```
 
@@ -229,7 +229,10 @@ If you prefer not to use Docker Compose, you can run the container directly usin
 
 ### Important
 
-If you use this tool in other scripts where the output is saved everywhere, not on the screen, remember that you will not be able to use the generated password. I will correct this in the next version. If you do not use regenerate function of single or all **TOR** circuits with a password, you can safely restart the `multitor` which will do it for you.
+Tor control uses private, per-instance SAFECOOKIE authentication. No control
+password is printed or passed in command arguments. See the [custom SOCKS
+balancer guide](BALANCER.md) for monitoring, resource limits, bridge template
+reload and offline testing.
 
 ### Limitations
 
