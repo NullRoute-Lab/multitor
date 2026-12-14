@@ -67,7 +67,8 @@ function _is_managed_process() {
   ns_pid=$(awk '$1 == "NSpid:" {print $2, NF; exit}' "$proc/status") || return 2
   [[ -n "$ns_pid" ]] || return 2
   [[ "$ns_pid" == "$pid 2" ]] || return 1
-  cmp -s /proc/self/mountinfo "$proc/mountinfo" && cmp_status=0 || cmp_status=$?
+  # Some cmp -s implementations trust zero-sized procfs metadata. Compare bytes.
+  cmp /proc/self/mountinfo "$proc/mountinfo" > /dev/null 2>&1 && cmp_status=0 || cmp_status=$?
   (( cmp_status != 1 )) || return 1
   if (( cmp_status == 0 )) &&
      IFS= read -r recorded < "${_multitor_directory}/${port}/${port}.pid" &&

@@ -20,7 +20,10 @@ check() {
   if _is_managed_process "$record"; then found=yes
   elif [[ $? == 2 ]]; then found=uncertain
   fi
-  [[ "$found" == "$expected" ]]
+  if [[ "$found" != "$expected" ]]; then
+    printf "Ownership classification at line %s expected %s, got %s\n" "${BASH_LINENO[0]}" "$expected" "$found" >&2
+    return 1
+  fi
 }
 cfg="${_multitor_directory}/9000/9000.torrc"
 check yes tor tor -f "$cfg"
