@@ -3,7 +3,7 @@ FROM alpine:latest
 
 # Environment variables for package versions or configurations
 ENV BUILD_PACKAGES="build-base openssl-dev ca-certificates wget git" \
-    PACKAGES="tor sudo bash haproxy privoxy npm procps netcat"
+    PACKAGES="tor sudo bash haproxy privoxy npm procps netcat-openbsd python3 py3-stem curl"
 
 # Install build and runtime packages
 RUN apk update && \

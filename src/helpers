@@ -432,10 +432,10 @@ function _init_function() {
   export _msg_args=()
   export _cmd_args=()
 
-  eval "${_args[@]}" ; if [ ! $? ] ; then _exit_ 255 ; fi
+  "${_args[@]}" || _exit_ 255
 
   _num="${#_msg_args[@]}"
-  for (( _xa="0" ; _xa<=((_num - 1)) ; _xa++ )) ; do
+  for (( _xa=0 ; _xa < _num ; _xa++ )) ; do
 
     _msg="${_msg_args[$_xa]}"
     _full_command="${_cmd_args[$_xa]}"
@@ -625,7 +625,9 @@ function _before_init() {
   : >"$_log_stdout"
 
   # shellcheck disable=2154
-  if [[ ! -d "$_multitor_directory" && ! -L "$_multitor_directory" ]] ; then
+  if [[ -L "$_multitor_directory" ]]; then
+    _logger stop "Refusing a symlinked MultiTor data directory."
+  elif [[ ! -d "$_multitor_directory" ]]; then
 
     _logger "info" \
       "${_FUNCTION_ID}()" \
@@ -641,7 +643,7 @@ function _before_init() {
         "${_FUNCTION_ID}()" \
         "created tor process directory: ${_multitor_directory}"
 
-      chown -R "${user_name}" "${_multitor_directory}" >>"$_log_stdout" 2>&1
+      chown "${user_name}" "${_multitor_directory}" >>"$_log_stdout" 2>&1
       _kstate="$?"
 
       if [[ $_kstate -eq 0 ]] ; then
@@ -686,8 +688,7 @@ function _before_init() {
 
   fi
 
-  # Flush etc/ directory.
-  rm -fr "${_etc:?}"/*
+  if [[ "$init_state" -eq 1 ]]; then chmod 0700 "$_multitor_directory" || _logger stop "Cannot secure Tor directory."; fi
 
   return $_STATE
 

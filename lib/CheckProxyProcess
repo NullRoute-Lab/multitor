@@ -1,74 +1,37 @@
 #!/usr/bin/env bash
 
-# shellcheck shell=bash
-
-# ``````````````````````````````````````````````````````````````````````````````
-# Function name: CheckProxyProcess()
-#
-# Description:
-#   Manages proxy processes.
-#
-# Usage:
-#   CheckProxyProcess
-#
-# Examples:
-#   CheckProxyProcess
-#
+# Only target processes using a generated configuration in this installation.
+# In particular, a node or hpts command name cannot establish ownership.
+# shellcheck disable=SC2154
+function _is_managed_proxy() {
+  local proc="$1" name config
+  local -a argv
+  [[ "$proc/ns/pid" -ef /proc/self/ns/pid && "$proc/ns/mnt" -ef /proc/self/ns/mnt ]] || return 1
+  IFS= read -r name < "$proc/comm" || return 1
+  mapfile -d '' -t -n 3 argv < "$proc/cmdline" || return 1
+  case "$name" in
+    haproxy) [[ "${argv[1]:-}" == -f && "${argv[2]:-}" == "${_etc}/haproxy.cfg" ]] ;;
+    polipo|privoxy)
+      if [[ "$name" == polipo ]]; then
+        [[ "${argv[1]:-}" == -c ]] || return 1
+        config="${argv[2]:-}"
+      else
+        config="${argv[1]:-}"
+      fi
+      [[ "${config%/*}" == "$_etc" && "${config##*/}" =~ ^${name}\.cfg(\.[0-9]+)?$ ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
 
 function CheckProxyProcess() {
-
-  # shellcheck disable=SC2034
-  local _FUNCTION_ID="CheckProxyProcess"
-  local _STATE=0
-
-  # shellcheck disable=SC2034
-  local proc_type="$1"
-
-  # First, we remove current processes.
-  #_proxy_processes=($(pidof "$proc_type"))
-  IFS=" " read -r -a _proxy_processes <<< "$(pidof "$proc_type")"
-
-  if [[ ${#_proxy_processes[@]} -ne 0 ]] ; then
-
-    for _tpr in "${_proxy_processes[@]}" ; do
-
-      # shellcheck disable=SC2154
-      for _rg in "${_proxy_list[@]}" ; do
-
-        _tmp_proxy_list+="\\|$_rg"
-
-      done
-
-      # In this case, we can search for a specific identifier (${_tpr}).
-      # shellcheck disable=SC2009,SC2034,SC2154
-      _hpr=$(ps -ax | grep "$proc_type" | grep -v "grep" | grep "$_tpr" | grep "multitor${_tmp_proxy_list}")
-
-      if [[ -z "$_hpr" ]] ; then
-
-        _logger "warn" \
-          "${_FUNCTION_ID}()" \
-          "not found or unknown proxy process for ${proc_type}"
-
-      else
-
-        _proxy_processes_list+=("$_tpr")
-
-        _logger "info" \
-          "${_FUNCTION_ID}()" \
-          "added proxy process with '${proc_type}:${_tpr}' pid"
-
-      fi
-
-    done
-
-  else
-
-    _logger "warn" \
-      "${_FUNCTION_ID}()" \
-      "not found proxy processes"
-
-  fi
-
-  return $_STATE
-
+  local pid
+  local -a pids
+  IFS=" " read -r -a pids <<< "$(pidof "$1")"
+  for pid in "${pids[@]}"; do
+    if _is_managed_proxy "/proc/$pid" 2>/dev/null; then
+      _proxy_processes_list+=("$pid")
+    fi
+  done
+  return 0
 }

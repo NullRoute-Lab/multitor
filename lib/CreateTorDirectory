@@ -1,62 +1,20 @@
 #!/usr/bin/env bash
 
-# shellcheck shell=bash
-
-# ``````````````````````````````````````````````````````````````````````````````
-# Function name: CreateTorDirectory()
-#
-# Description:
-#   It creates tor processes data directory.
-#
-# Usage:
-#   CreateTorDirectory
-#
-# Examples:
-#   CreateTorDirectory
-#
-
+# Called under the launcher's exclusive lock after StopManagedProcesses.
+# shellcheck disable=SC2154
 function CreateTorDirectory() {
-
-  local _FUNCTION_ID="CreateTorDirectory"
-  local _STATE=0
-
-  # shellcheck disable=SC2154
-  mkdir -m 0700 "$_proc_dir" > /dev/null 2>&1 ; _kstate="$?"
-
-  if [[ $_kstate -eq 0 ]] ; then
-
-    _logger "info" \
-      "${_FUNCTION_ID}()" \
-      "created tor process directory: ${_proc_dir}"
-
-    # shellcheck disable=SC2154
-    chown "${_arg_uname}" "${_proc_dir}" >>"$_log_stdout" 2>&1
-    _kstate="$?"
-
-    if [[ $_kstate -eq 0 ]] ; then
-      
-      _logger "info" \
-        "${_FUNCTION_ID}()" \
-        "changed owner properly to: '${_arg_uname}'"
-
-    else
-
-      _logger "stop" \
-        "${_FUNCTION_ID}()" \
-        "the owner could not be changed"
-
-    fi
-
-  else
-
-    _logger "stop" \
-      "${_FUNCTION_ID}()" \
-      "not created tor process directory"
-
+  if [[ -L "$_proc_dir" ]]; then
+    _logger stop "Refusing a symlinked Tor data directory."
+    return 1
   fi
-
-  unset _kstate
-
-  return $_STATE
-
+  if [[ ! -d "$_proc_dir" ]]; then
+    mkdir -m 0700 "$_proc_dir" && chown "$_arg_uname" "$_proc_dir" || return 1
+  fi
+  if [[ "$(stat -c %U "$_proc_dir")" != "$_arg_uname" ]]; then
+    _logger stop "Tor data directory belongs to another user."
+    return 1
+  fi
+  chmod 0700 "$_proc_dir" || return 1
+  # Never clear guard state, cached descriptors or pluggable transport data.
+  rm -f -- "${_proc_dir}/${_arg_socks}.pid" "${_proc_dir}/control_auth_cookie"
 }

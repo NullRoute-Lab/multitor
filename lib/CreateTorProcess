@@ -34,7 +34,8 @@ function CreateTorProcess() {
   local _tport_state=0
 
   # We create a directory for the new tor process.
-  CreateTorDirectory
+  CreateTorDirectory || _logger stop "Could not prepare Tor data directory."
+  local LC_ALL=C
 
   # Dynamically select a torrc template for equal distribution.
 
@@ -44,7 +45,7 @@ function CreateTorProcess() {
   # The `shopt -s nullglob` ensures the array is empty if no files match.
   local _torrc_templates
   shopt -s nullglob
-  _torrc_templates=( "${_torrc_template_dir}"/* )
+  _torrc_templates=( "${_torrc_template_dir}"/*.cfg )
   shopt -u nullglob
   
   local _num_templates="${#_torrc_templates[@]}"
@@ -59,7 +60,7 @@ function CreateTorProcess() {
 
   # Select a template using the instance index (_arg_idx) and modulo operator.
   # This ensures a round-robin selection (e.g., 0, 1, 2, 0, 1, 2, ...).
-  local _template_index=$(( _arg_idx % _num_templates ))
+  local _template_index=$(( (_arg_idx + 10#${offset:-0}) % _num_templates ))
   local _torrc_template="${_torrc_templates[_template_index]}"
 
   _logger "info" \
@@ -67,64 +68,26 @@ function CreateTorProcess() {
     "selected template #${_template_index}: ${_torrc_template}"
 
 
-  # Copy the selected template to the process-specific torrc file
-  if cp "${_torrc_template}" "${_torrc_config}"; then
-    _logger "info" \
-      "${_FUNCTION_ID}()" \
-      "copied torrc template to ${_torrc_config}"
-  else
-    _logger "stop" \
-      "${_FUNCTION_ID}()" \
-      "failed to copy torrc template '${_torrc_template}' to ${_torrc_config}"
-    return 1 # Or handle error appropriately
-  fi
-
-  # Append dynamic configurations
-  {
-    echo "" # Add a newline for separation
-    echo "# Dynamically added settings"
-    echo "HashedControlPassword ${_pass_hash}"
-    echo "SocksPort ${_arg_socks}"
-    echo "ControlPort ${_arg_control}"
-    echo "PidFile ${_proc_dir}/${_arg_socks}.pid"
-    echo "DataDirectory ${_proc_dir}"
-    echo "Log notice file /var/log/tor/notices_${_arg_socks}.log"
-  } >> "${_torrc_config}"
-  _kstate="$?"
-
-  if [[ $_kstate -eq 0 ]] ; then
-    _logger "info" \
-      "${_FUNCTION_ID}()" \
-      "appended dynamic configurations to ${_torrc_config}"
-  else
-    _logger "stop" \
-      "${_FUNCTION_ID}()" \
-      "failed to append dynamic configurations to ${_torrc_config}"
-    return 1 # Or handle error appropriately
-  fi
-
-  # shellcheck disable=SC2154
-  chmod 0400 "${_torrc_config}" >>"$_log_stdout" 2>&1 && \
-  chown "${_arg_uname}:${_arg_uname}" "${_torrc_config}" >>"$_log_stdout" 2>&1
-  _kstate="$?"
-
-  if [[ $_kstate -eq 0 ]] ; then
-
-    _logger "info" \
-      "${_FUNCTION_ID}()" \
-      "change permission and owner correctly"
-
-  else
-
-    _logger "stop" \
-      "${_FUNCTION_ID}()" \
-      "not changed permission and owner correctly"
-
+  # Replace just the generated config, never follow stale links on restore.
+  local tmp name
+  name="${_torrc_template##*/}"
+  [[ -f "$_torrc_template" && ! -L "$_torrc_template" && "$name" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  tmp=$(mktemp "${_proc_dir}/.torrc.XXXXXX") || return 1
+  if ! {
+    cat "$_torrc_template" &&
+    printf '\n# MultiTor template %s\n' "$name" &&
+    printf 'CookieAuthentication 1\nSocksPort %s\nControlPort %s\n' "$_arg_socks" "$_arg_control" &&
+    printf 'PidFile %s/%s.pid\nDataDirectory %s\n' "$_proc_dir" "$_arg_socks" "$_proc_dir" &&
+    printf 'Log notice file /var/log/tor/notices_%s.log\n' "$_arg_socks"
+  } > "$tmp" || ! chmod 0400 "$tmp" ||
+     ! chown "$_arg_uname" "$tmp" || ! mv -fT "$tmp" "$_torrc_config"; then
+    rm -f "$tmp"
+    _logger stop "Failed to render Tor config."
   fi
 
   # Start Tor with the generated torrc file
   # Options previously passed as command line arguments are now in the torrc file
-  # shellcheck disable=SC2024
+  # shellcheck disable=SC2024,SC2154
   sudo -u "$_arg_uname" tor -f "${_torrc_config}" >>"$_log_stdout" 2>&1 ; _kstate="$?"
 
   if [[ $_kstate -eq 0 ]] ; then
@@ -134,11 +97,6 @@ function CreateTorProcess() {
       "create process: '${_arg_socks}.pid'"
 
     _tor_processes_done=$((_tor_processes_done + 1))
-
-    # Register the PID with the API server
-    local _pid
-    _pid=$(cat "${_proc_dir}/${_arg_socks}.pid")
-    curl -s -X POST -H "Content-Type: application/json" -d "{\"socks_port\": ${_arg_socks}, \"pid\": ${_pid}}" http://127.0.0.1:5001/update_pid
 
   else
 

@@ -5,3 +5,11 @@ log/*
 # Config files.
 etc/*
 !/etc/.gitkeep
+
+# Local state and test output
+__pycache__/
+.env
+.env.*
+custom_templates/
+templates/tor/
+*.log
